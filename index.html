@@ -72,7 +72,7 @@
     function startVoice() {
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRecognition) {
-        alert("Bluefyで音声認識が使えない場合は、下の入力欄のキーボードのマイクを使ってね！");
+        alert("音声認識が使えない場合は、下の入力欄のキーボードのマイクを使ってね！");
         return;
       }
 
@@ -109,28 +109,38 @@
       const mode = document.getElementById("mode").value;
 
       document.getElementById("inText").innerText = text;
-      document.getElementById("midText").innerText = "処理中...";
+      document.getElementById("midText").innerText = "翻訳中...";
       let finalMsg = text;
 
-      if (mode === "pinyin") {
-        // 日本語 -> 中国語 -> ピンイン
-        const url = `https://translated.net{encodeURIComponent(text)}&langpair=ja|zh-CN`;
-        const res = await fetch(url);
-        const data = await res.json();
-        const zh = data.responseData.translatedText;
-        document.getElementById("midText").innerText = zh;
+      try {
+        if (mode === "pinyin") {
+          // 1. 日本語 -> 中国語(簡体字)
+          const url = `https://googleapis.com{encodeURIComponent(text)}`;
+          const res = await fetch(url);
+          const data = await res.json();
+          const zh = data[0].map(item => item[0]).join("");
+          document.getElementById("midText").innerText = zh;
 
-        const { pinyin } = pinyinPro;
-        finalMsg = pinyin(zh, { toneType: 'num' });
-      } else if (mode === "en") {
-        // 日本語 -> 英語
-        const url = `https://translated.net{encodeURIComponent(text)}&langpair=ja|en`;
-        const res = await fetch(url);
-        const data = await res.json();
-        finalMsg = data.responseData.translatedText;
-        document.getElementById("midText").innerText = finalMsg;
-      } else {
-        document.getElementById("midText").innerText = "(翻訳なし)";
+          // 2. 中国語 -> ピンイン(英語文字)
+          if (typeof pinyinPro !== "undefined") {
+            finalMsg = pinyinPro.pinyin(zh, { toneType: 'num' });
+          } else {
+            finalMsg = zh;
+          }
+        } else if (mode === "en") {
+          // 日本語 -> 英語
+          const url = `https://googleapis.com{encodeURIComponent(text)}`;
+          const res = await fetch(url);
+          const data = await res.json();
+          finalMsg = data[0].map(item => item[0]).join("");
+          document.getElementById("midText").innerText = finalMsg;
+        } else {
+          document.getElementById("midText").innerText = "(そのまま送信)";
+        }
+      } catch (err) {
+        document.getElementById("midText").innerText = "翻訳エラー: " + err.message;
+        alert("翻訳エラーが起きました: " + err.message);
+        return;
       }
 
       document.getElementById("outText").innerText = finalMsg;
@@ -140,6 +150,7 @@
       const bytes = encoder.encode(finalMsg + "\n");
       for (let i = 0; i < bytes.length; i += 20) {
         await rxChar.writeValue(bytes.slice(i, i + 20));
+        await new Promise(r => setTimeout(r, 30));
       }
     }
   </script>
