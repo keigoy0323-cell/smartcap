@@ -19,7 +19,7 @@
 <body>
   <h2>🧢 SmartGlass コントローラー</h2>
 
-  <!-- 1. Bluetooth接続 -->
+  <!-- 1. Bluetooth接続（すべてのデバイスを表示する確実モード） -->
   <button class="btn-ble" onclick="connectBLE()">1. MySmartGlass と接続</button>
   <div id="status" style="margin-bottom:10px; color:#aaa;">状態: 未接続</div>
 
@@ -51,19 +51,21 @@
     const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
     const RX_UUID      = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 
-    // BLE接続
+    // BLE接続（フィルターなし・全表示）
     async function connectBLE() {
       try {
         const device = await navigator.bluetooth.requestDevice({
-          filters: [{ name: "MySmartGlass" }],
+          acceptAllDevices: true,
           optionalServices: [SERVICE_UUID]
         });
+        document.getElementById("status").innerText = "状態: 接続中...";
         const server = await device.gatt.connect();
         const service = await server.getPrimaryService(SERVICE_UUID);
         rxChar = await service.getCharacteristic(RX_UUID);
-        document.getElementById("status").innerText = "状態: 接続完了！✅";
+        document.getElementById("status").innerText = "状態: 接続完了！✅ (" + (device.name || "MySmartGlass") + ")";
         document.getElementById("status").style.color = "#34c759";
       } catch (e) {
+        document.getElementById("status").innerText = "状態: 未接続";
         alert("接続エラー: " + e);
       }
     }
@@ -103,6 +105,27 @@
       if (text) processAndSend(text);
     }
 
+    // 翻訳ヘルパー（2つの無料ルートを順番に試す）
+    async function translateText(text, targetLang) {
+      // ルート1: Google翻訳エンドポイント
+      try {
+        const url1 = `https://googleapis.com{targetLang}&dt=t&q=${encodeURIComponent(text)}`;
+        const res1 = await fetch(url1);
+        if (res1.ok) {
+          const data1 = await res1.json();
+          return data1[0].map(item => item[0]).join("");
+        }
+      } catch (e) {
+        console.log("ルート1失敗、ルート2へ:", e);
+      }
+
+      // ルート2: MyMemory API
+      const url2 = `https://translated.net{encodeURIComponent(text)}&langpair=ja|${targetLang}`;
+      const res2 = await fetch(url2);
+      const data2 = await res2.json();
+      return data2.responseData.translatedText;
+    }
+
     // 翻訳・変換してBLE送信
     async function processAndSend(text) {
       if (!rxChar) return alert("先に「1. MySmartGlass と接続」を押してね！");
@@ -114,32 +137,23 @@
 
       try {
         if (mode === "pinyin") {
-          // 1. 日本語 -> 中国語(簡体字)
-          const url = `https://googleapis.com{encodeURIComponent(text)}`;
-          const res = await fetch(url);
-          const data = await res.json();
-          const zh = data[0].map(item => item[0]).join("");
+          const zh = await translateText(text, "zh-CN");
           document.getElementById("midText").innerText = zh;
 
-          // 2. 中国語 -> ピンイン(英語文字)
           if (typeof pinyinPro !== "undefined") {
             finalMsg = pinyinPro.pinyin(zh, { toneType: 'num' });
           } else {
             finalMsg = zh;
           }
         } else if (mode === "en") {
-          // 日本語 -> 英語
-          const url = `https://googleapis.com{encodeURIComponent(text)}`;
-          const res = await fetch(url);
-          const data = await res.json();
-          finalMsg = data[0].map(item => item[0]).join("");
+          finalMsg = await translateText(text, "en");
           document.getElementById("midText").innerText = finalMsg;
         } else {
           document.getElementById("midText").innerText = "(そのまま送信)";
         }
       } catch (err) {
-        document.getElementById("midText").innerText = "翻訳エラー: " + err.message;
-        alert("翻訳エラーが起きました: " + err.message);
+        document.getElementById("midText").innerText = "翻訳失敗: " + err.message;
+        alert("翻訳できませんでした: " + err.message);
         return;
       }
 
