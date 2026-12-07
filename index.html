@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MySmartGlass App</title>
+  <script src="https://unpkg.com"></script>
+  <style>
+    body { font-family: sans-serif; padding: 18px; background: #111; color: #fff; text-align: center; }
+    button { font-size: 18px; padding: 14px; margin: 6px 0; width: 100%; border-radius: 12px; border: none; font-weight: bold; }
+    .btn-ble { background: #007aff; color: white; }
+    .btn-mic { background: #ff3b30; color: white; font-size: 22px; padding: 22px; }
+    .btn-mic.listening { background: #ff9500; }
+    .btn-send { background: #34c759; color: white; }
+    select, input { font-size: 16px; padding: 12px; width: 100%; box-sizing: border-box; border-radius: 8px; margin: 6px 0; }
+    .box { background: #222; padding: 14px; border-radius: 10px; margin-top: 12px; text-align: left; }
+  </style>
+</head>
+<body>
+  <h2>🧢 SmartGlass コントローラー</h2>
+
+  <!-- 1. Bluetooth接続 -->
+  <button class="btn-ble" onclick="connectBLE()">1. MySmartGlass と接続</button>
+  <div id="status" style="margin-bottom:10px; color:#aaa;">状態: 未接続</div>
+
+  <!-- 2. モード切り替え -->
+  <select id="mode">
+    <option value="pinyin">🇨🇳 日本語 ➔ 中国語ピンイン (英語読み)</option>
+    <option value="en">🇺🇸 日本語 ➔ 英語翻訳</option>
+    <option value="direct">💬 入力・話した英語をそのまま表示</option>
+  </select>
+
+  <!-- 3. 音声入力ボタン -->
+  <button id="micBtn" class="btn-mic" onclick="startVoice()">🎤 押してしゃべる</button>
+
+  <!-- 結果表示エリア -->
+  <div class="box">
+    <div>入力: <b id="inText">-</b></div>
+    <div>翻訳: <b id="midText">-</b></div>
+    <div>帽子に表示: <b id="outText" style="color:#5ac8fa;">-</b></div>
+  </div>
+
+  <!-- 4. テキスト手入力（バックアップ用） -->
+  <div class="box">
+    <input id="manualText" type="text" placeholder="文字で打つときはここに入力">
+    <button class="btn-send" onclick="sendManual()">テキスト送信</button>
+  </div>
+
+  <script>
+    let rxChar = null;
+    const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+    const RX_UUID      = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+
+    // BLE接続
+    async function connectBLE() {
+      try {
+        const device = await navigator.bluetooth.requestDevice({
+          filters: [{ name: "MySmartGlass" }],
+          optionalServices: [SERVICE_UUID]
+        });
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        rxChar = await service.getCharacteristic(RX_UUID);
+        document.getElementById("status").innerText = "状態: 接続完了！✅";
+        document.getElementById("status").style.color = "#34c759";
+      } catch (e) {
+        alert("接続エラー: " + e);
+      }
+    }
+
+    // 音声認識
+    function startVoice() {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        alert("Bluefyで音声認識が使えない場合は、下の入力欄のキーボードのマイクを使ってね！");
+        return;
+      }
+
+      const mode = document.getElementById("mode").value;
+      const recognition = new SpeechRecognition();
+      recognition.lang = (mode === "direct") ? "en-US" : "ja-JP";
+
+      const micBtn = document.getElementById("micBtn");
+      micBtn.innerText = "👂 聞き取り中... しゃべってね！";
+      micBtn.classList.add("listening");
+
+      recognition.onresult = async (event) => {
+        const text = event.results[0][0].transcript;
+        await processAndSend(text);
+      };
+
+      recognition.onerror = (e) => alert("音声エラー: " + e.error);
+      recognition.onend = () => {
+        micBtn.innerText = "🎤 押してしゃべる";
+        micBtn.classList.remove("listening");
+      };
+
+      recognition.start();
+    }
+
+    function sendManual() {
+      const text = document.getElementById("manualText").value.trim();
+      if (text) processAndSend(text);
+    }
+
+    // 翻訳・変換してBLE送信
+    async function processAndSend(text) {
+      if (!rxChar) return alert("先に「1. MySmartGlass と接続」を押してね！");
+      const mode = document.getElementById("mode").value;
+
+      document.getElementById("inText").innerText = text;
+      document.getElementById("midText").innerText = "処理中...";
+      let finalMsg = text;
+
+      if (mode === "pinyin") {
+        // 日本語 -> 中国語 -> ピンイン
+        const url = `https://translated.net{encodeURIComponent(text)}&langpair=ja|zh-CN`;
+        const res = await fetch(url);
+        const data = await res.json();
+        const zh = data.responseData.translatedText;
+        document.getElementById("midText").innerText = zh;
+
+        const { pinyin } = pinyinPro;
+        finalMsg = pinyin(zh, { toneType: 'num' });
+      } else if (mode === "en") {
+        // 日本語 -> 英語
+        const url = `https://translated.net{encodeURIComponent(text)}&langpair=ja|en`;
+        const res = await fetch(url);
+        const data = await res.json();
+        finalMsg = data.responseData.translatedText;
+        document.getElementById("midText").innerText = finalMsg;
+      } else {
+        document.getElementById("midText").innerText = "(翻訳なし)";
+      }
+
+      document.getElementById("outText").innerText = finalMsg;
+
+      // 20バイトずつ分割してBLE送信（末尾に \n をつける）
+      const encoder = new TextEncoder();
+      const bytes = encoder.encode(finalMsg + "\n");
+      for (let i = 0; i < bytes.length; i += 20) {
+        await rxChar.writeValue(bytes.slice(i, i + 20));
+      }
+    }
+  </script>
+</body>
+</html>
