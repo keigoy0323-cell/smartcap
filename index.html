@@ -9,17 +9,15 @@
     body { font-family: sans-serif; padding: 18px; background: #111; color: #fff; text-align: center; }
     button { font-size: 18px; padding: 14px; margin: 6px 0; width: 100%; border-radius: 12px; border: none; font-weight: bold; }
     .btn-ble { background: #007aff; color: white; }
-    .btn-mic { background: #ff3b30; color: white; font-size: 22px; padding: 22px; }
-    .btn-mic.listening { background: #ff9500; }
-    .btn-send { background: #34c759; color: white; }
-    select, input { font-size: 16px; padding: 12px; width: 100%; box-sizing: border-box; border-radius: 8px; margin: 6px 0; }
+    .btn-send { background: #34c759; color: white; font-size: 20px; padding: 18px; }
+    select, input { font-size: 18px; padding: 14px; width: 100%; box-sizing: border-box; border-radius: 10px; margin: 8px 0; }
     .box { background: #222; padding: 14px; border-radius: 10px; margin-top: 12px; text-align: left; }
   </style>
 </head>
 <body>
   <h2>🧢 SmartGlass コントローラー</h2>
 
-  <!-- 1. Bluetooth接続（すべてのデバイスを表示する確実モード） -->
+  <!-- 1. Bluetooth接続 -->
   <button class="btn-ble" onclick="connectBLE()">1. MySmartGlass と接続</button>
   <div id="status" style="margin-bottom:10px; color:#aaa;">状態: 未接続</div>
 
@@ -27,11 +25,15 @@
   <select id="mode">
     <option value="pinyin">🇨🇳 日本語 ➔ 中国語ピンイン (英語読み)</option>
     <option value="en">🇺🇸 日本語 ➔ 英語翻訳</option>
-    <option value="direct">💬 入力・話した英語をそのまま表示</option>
+    <option value="direct">💬 入力した英語をそのまま表示</option>
   </select>
 
-  <!-- 3. 音声入力ボタン -->
-  <button id="micBtn" class="btn-mic" onclick="startVoice()">🎤 押してしゃべる</button>
+  <!-- 3. 入力＆送信（iPhoneキーボードのマイク🎤で音声入力OK！） -->
+  <div class="box">
+    <div style="font-size:13px; color:#aaa;">ここをタップしてキーボードの 🎤 でしゃべるか文字を入力！</div>
+    <input id="manualText" type="text" placeholder="例: こんにちは、元気ですか？">
+    <button class="btn-send" onclick="sendManual()">🚀 翻訳して帽子に送信！</button>
+  </div>
 
   <!-- 結果表示エリア -->
   <div class="box">
@@ -40,18 +42,11 @@
     <div>帽子に表示: <b id="outText" style="color:#5ac8fa;">-</b></div>
   </div>
 
-  <!-- 4. テキスト手入力（バックアップ用） -->
-  <div class="box">
-    <input id="manualText" type="text" placeholder="文字で打つときはここに入力">
-    <button class="btn-send" onclick="sendManual()">テキスト送信</button>
-  </div>
-
   <script>
     let rxChar = null;
     const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
     const RX_UUID      = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 
-    // BLE接続（フィルターなし・全表示）
     async function connectBLE() {
       try {
         const device = await navigator.bluetooth.requestDevice({
@@ -70,63 +65,40 @@
       }
     }
 
-    // 音声認識
-    function startVoice() {
-      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SpeechRecognition) {
-        alert("音声認識が使えない場合は、下の入力欄のキーボードのマイクを使ってね！");
-        return;
-      }
-
-      const mode = document.getElementById("mode").value;
-      const recognition = new SpeechRecognition();
-      recognition.lang = (mode === "direct") ? "en-US" : "ja-JP";
-
-      const micBtn = document.getElementById("micBtn");
-      micBtn.innerText = "👂 聞き取り中... しゃべってね！";
-      micBtn.classList.add("listening");
-
-      recognition.onresult = async (event) => {
-        const text = event.results[0][0].transcript;
-        await processAndSend(text);
-      };
-
-      recognition.onerror = (e) => alert("音声エラー: " + e.error);
-      recognition.onend = () => {
-        micBtn.innerText = "🎤 押してしゃべる";
-        micBtn.classList.remove("listening");
-      };
-
-      recognition.start();
-    }
-
     function sendManual() {
       const text = document.getElementById("manualText").value.trim();
       if (text) processAndSend(text);
     }
 
-    // 翻訳ヘルパー（2つの無料ルートを順番に試す）
+    // URLに日本語を混ぜず安全なURLオブジェクトで作る翻訳関数
     async function translateText(text, targetLang) {
-      // ルート1: Google翻訳エンドポイント
+      // 安全なURL生成 (URLSearchParamsを使用)
+      const url = new URL("https://googleapis.com");
+      url.searchParams.set("client", "gtx");
+      url.searchParams.set("sl", "ja");
+      url.searchParams.set("tl", targetLang);
+      url.searchParams.set("dt", "t");
+      url.searchParams.set("q", text);
+
       try {
-        const url1 = `https://googleapis.com{targetLang}&dt=t&q=${encodeURIComponent(text)}`;
-        const res1 = await fetch(url1);
-        if (res1.ok) {
-          const data1 = await res1.json();
-          return data1[0].map(item => item[0]).join("");
+        const res = await fetch(url.toString());
+        if (res.ok) {
+          const data = await res.json();
+          return data[0].map(item => item[0]).join("");
         }
       } catch (e) {
-        console.log("ルート1失敗、ルート2へ:", e);
+        console.log("Route1 error:", e);
       }
 
-      // ルート2: MyMemory API
-      const url2 = `https://translated.net{encodeURIComponent(text)}&langpair=ja|${targetLang}`;
-      const res2 = await fetch(url2);
+      // バックアップルート (MyMemory) も URL オブジェクトで安全に生成
+      const url2 = new URL("https://translated.net");
+      url2.searchParams.set("q", text);
+      url2.searchParams.set("langpair", "ja|" + targetLang);
+      const res2 = await fetch(url2.toString());
       const data2 = await res2.json();
       return data2.responseData.translatedText;
     }
 
-    // 翻訳・変換してBLE送信
     async function processAndSend(text) {
       if (!rxChar) return alert("先に「1. MySmartGlass と接続」を押してね！");
       const mode = document.getElementById("mode").value;
@@ -153,7 +125,7 @@
         }
       } catch (err) {
         document.getElementById("midText").innerText = "翻訳失敗: " + err.message;
-        alert("翻訳できませんでした: " + err.message);
+        alert("翻訳エラー: " + err.message);
         return;
       }
 
@@ -166,6 +138,8 @@
         await rxChar.writeValue(bytes.slice(i, i + 20));
         await new Promise(r => setTimeout(r, 30));
       }
+      // 送信完了したら入力欄をクリア
+      document.getElementById("manualText").value = "";
     }
   </script>
 </body>
