@@ -17,25 +17,22 @@
 <body>
   <h2>🧢 SmartGlass コントローラー</h2>
 
-  <!-- 1. Bluetooth接続 -->
   <button class="btn-ble" onclick="connectBLE()">1. MySmartGlass と接続</button>
   <div id="status" style="margin-bottom:10px; color:#aaa;">状態: 未接続</div>
 
-  <!-- 2. モード切り替え -->
   <select id="mode">
-    <option value="pinyin">🇨🇳 日本語 ➔ 中国語ピンイン (英語読み)</option>
-    <option value="en">🇺🇸 日本語 ➔ 英語翻訳</option>
-    <option value="direct">💬 入力した英語をそのまま表示</option>
+    <option value="pinyin">🇨🇳 日本語 ➔ 中国語ピンイン (GAS翻訳)</option>
+    <option value="en">🇺🇸 日本語 ➔ 英語翻訳 (GAS翻訳)</option>
+    <option value="zh2py">🔤 中国語(漢字) ➔ ピンイン変換のみ (通信なし)</option>
+    <option value="direct">💬 入力文字をそのまま表示 (通信なし)</option>
   </select>
 
-  <!-- 3. 入力＆送信（iPhoneキーボードのマイク🎤で音声入力OK！） -->
   <div class="box">
-    <div style="font-size:13px; color:#aaa;">ここをタップしてキーボードの 🎤 でしゃべるか文字を入力！</div>
-    <input id="manualText" type="text" placeholder="例: こんにちは、元気ですか？">
-    <button class="btn-send" onclick="sendManual()">🚀 翻訳して帽子に送信！</button>
+    <div style="font-size:13px; color:#aaa;">キーボードの 🎤 でしゃべるか文字を入力！</div>
+    <input id="manualText" type="text" placeholder="ここに入力">
+    <button class="btn-send" onclick="sendManual()">🚀 帽子に送信！</button>
   </div>
 
-  <!-- 結果表示エリア -->
   <div class="box">
     <div>入力: <b id="inText">-</b></div>
     <div>翻訳: <b id="midText">-</b></div>
@@ -43,6 +40,9 @@
   </div>
 
   <script>
+    // ★ここにGoogle Apps Scriptで作ったウェブアプリのURLを貼ってね！
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbyJxsBHTnX8XtxUeVPwZP-kQp8E19RctovrfCHo6y1lP8pcBPp-b1dgACjQ3GZ65u8qsw/exec";
+
     let rxChar = null;
     const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
     const RX_UUID      = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
@@ -57,10 +57,9 @@
         const server = await device.gatt.connect();
         const service = await server.getPrimaryService(SERVICE_UUID);
         rxChar = await service.getCharacteristic(RX_UUID);
-        document.getElementById("status").innerText = "状態: 接続完了！✅ (" + (device.name || "MySmartGlass") + ")";
+        document.getElementById("status").innerText = "状態: 接続完了！✅";
         document.getElementById("status").style.color = "#34c759";
       } catch (e) {
-        document.getElementById("status").innerText = "状態: 未接続";
         alert("接続エラー: " + e);
       }
     }
@@ -70,33 +69,31 @@
       if (text) processAndSend(text);
     }
 
-    // URLに日本語を混ぜず安全なURLオブジェクトで作る翻訳関数
-    async function translateText(text, targetLang) {
-      // 安全なURL生成 (URLSearchParamsを使用)
-      const url = new URL("https://script.google.com/macros/s/AKfycbwct5Rp4IXqjCSwyVgi-9y24TTxBxArQ_U3iuTSE_OSjRSidxOGPkMmH7rpb5FhVCjn/exec");
-      url.searchParams.set("client", "gtx");
-      url.searchParams.set("sl", "ja");
-      url.searchParams.set("tl", targetLang);
-      url.searchParams.set("dt", "t");
-      url.searchParams.set("q", text);
+    // Appleの制限を100%突破するJSONP翻訳関数
+    function translateViaGAS(text, tl) {
+      return new Promise((resolve, reject) => {
+        const cbName = "gas_cb_" + Date.now();
+        const script = document.createElement("script");
 
-      try {
-        const res = await fetch(url.toString());
-        if (res.ok) {
-          const data = await res.json();
-          return data[0].map(item => item[0]).join("");
-        }
-      } catch (e) {
-        console.log("Route1 error:", e);
-      }
+        window[cbName] = (data) => {
+          delete window[cbName];
+          script.remove();
+          resolve(data.result);
+        };
 
-      // バックアップルート (MyMemory) も URL オブジェクトで安全に生成
-      const url2 = new URL("https://translated.net");
-      url2.searchParams.set("q", text);
-      url2.searchParams.set("langpair", "ja|" + targetLang);
-      const res2 = await fetch(url2.toString());
-      const data2 = await res2.json();
-      return data2.responseData.translatedText;
+        script.onerror = () => {
+          delete window[cbName];
+          script.remove();
+          reject(new Error("GAS通信失敗（デプロイ設定の『全員』とURLを確認してね）"));
+        };
+
+        const url = new URL(GAS_URL);
+        url.searchParams.set("text", text);
+        url.searchParams.set("tl", tl);
+        url.searchParams.set("callback", cbName);
+        script.src = url.toString();
+        document.body.appendChild(script);
+      });
     }
 
     async function processAndSend(text) {
@@ -108,37 +105,36 @@
       let finalMsg = text;
 
       try {
-        if (mode === "pinyin") {
-          const zh = await translateText(text, "zh-CN");
-          document.getElementById("midText").innerText = zh;
+        if (mode === "pinyin" || mode === "en") {
+          const tl = (mode === "pinyin") ? "zh-CN" : "en";
+          const translated = await translateViaGAS(text, tl);
+          document.getElementById("midText").innerText = translated;
 
-          if (typeof pinyinPro !== "undefined") {
-            finalMsg = pinyinPro.pinyin(zh, { toneType: 'num' });
+          if (mode === "pinyin" && typeof pinyinPro !== "undefined") {
+            finalMsg = pinyinPro.pinyin(translated, { toneType: 'num' });
           } else {
-            finalMsg = zh;
+            finalMsg = translated;
           }
-        } else if (mode === "en") {
-          finalMsg = await translateText(text, "en");
-          document.getElementById("midText").innerText = finalMsg;
+        } else if (mode === "zh2py") {
+          document.getElementById("midText").innerText = text;
+          finalMsg = (typeof pinyinPro !== "undefined") ? pinyinPro.pinyin(text, { toneType: 'num' }) : text;
         } else {
           document.getElementById("midText").innerText = "(そのまま送信)";
         }
       } catch (err) {
-        document.getElementById("midText").innerText = "翻訳失敗: " + err.message;
-        alert("翻訳エラー: " + err.message);
+        document.getElementById("midText").innerText = "エラー: " + err.message;
+        alert(err.message);
         return;
       }
 
       document.getElementById("outText").innerText = finalMsg;
 
-      // 20バイトずつ分割してBLE送信（末尾に \n をつける）
       const encoder = new TextEncoder();
       const bytes = encoder.encode(finalMsg + "\n");
       for (let i = 0; i < bytes.length; i += 20) {
         await rxChar.writeValue(bytes.slice(i, i + 20));
         await new Promise(r => setTimeout(r, 30));
       }
-      // 送信完了したら入力欄をクリア
       document.getElementById("manualText").value = "";
     }
   </script>
