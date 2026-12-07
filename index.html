@@ -15,7 +15,7 @@
   </style>
 </head>
 <body>
-  <h2>SmartGlass コントローラー</h2>
+  <h2>🧢 SmartGlass コントローラー</h2>
 
   <!-- 1. Bluetooth接続 -->
   <button class="btn-ble" onclick="connectBLE()">1. MySmartGlass と接続</button>
@@ -73,7 +73,7 @@
     // URLに日本語を混ぜず安全なURLオブジェクトで作る翻訳関数
     async function translateText(text, targetLang) {
       // 安全なURL生成 (URLSearchParamsを使用)
-      const url = new URL("https://googleapis.com");
+      const url = new URL("https://script.google.com/macros/s/AKfycbwct5Rp4IXqjCSwyVgi-9y24TTxBxArQ_U3iuTSE_OSjRSidxOGPkMmH7rpb5FhVCjn/exec");
       url.searchParams.set("client", "gtx");
       url.searchParams.set("sl", "ja");
       url.searchParams.set("tl", targetLang);
